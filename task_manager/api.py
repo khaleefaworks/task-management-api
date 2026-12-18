@@ -9,8 +9,6 @@ from werkzeug.wrappers import Response
 
 DOCTYPE = "Managed Task"
 FIELDS = ["title", "description", "status", "priority", "assignee_email", "due_date"]
-STATUSES = ("To Do", "In Progress", "Done")
-PRIORITIES = ("Low", "Medium", "High")
 
 
 def reply(data, status=200):
@@ -27,6 +25,12 @@ def authorized():
     return bool(expected.strip()) and secrets.compare_digest(expected.encode(), supplied.encode())
 
 
+def check_choice(field, value):
+    options = frappe.get_meta(DOCTYPE).get_field(field).options.splitlines()
+    if value not in options:
+        raise ValueError(f"Invalid {field}")
+
+
 def validate(data):
     if not isinstance(data, dict) or set(data) - set(FIELDS):
         raise ValueError("Send a JSON object with task fields only")
@@ -40,10 +44,10 @@ def validate(data):
     if not 1 <= len(title) <= 140:
         raise ValueError("Title must contain 1 to 140 characters")
 
-    if data.get("status", "To Do") not in STATUSES:
-        raise ValueError("Invalid status")
-    if data.get("priority", "Medium") not in PRIORITIES:
-        raise ValueError("Invalid priority")
+    status = data.get("status", "To Do")
+    priority = data.get("priority", "Medium")
+    check_choice("status", status)
+    check_choice("priority", priority)
 
     email = data.get("assignee_email")
     if email and (len(email) > 140 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)):
@@ -60,8 +64,8 @@ def validate(data):
     return {
         "title": title,
         "description": data.get("description") or "",
-        "status": data.get("status", "To Do"),
-        "priority": data.get("priority", "Medium"),
+        "status": status,
+        "priority": priority,
         "assignee_email": email or None,
         "due_date": due,
     }
@@ -84,10 +88,9 @@ def list_tasks(args):
         return error("Invalid page or page_size", 422)
 
     filters = {}
-    for field, choices in [("status", STATUSES), ("priority", PRIORITIES)]:
+    for field in ("status", "priority"):
         if field in args:
-            if args[field] not in choices:
-                return error(f"Invalid {field}", 422)
+            check_choice(field, args[field])
             filters[field] = args[field]
 
     search = args.get("search", "").strip()
@@ -96,13 +99,26 @@ def list_tasks(args):
         filters["title"] = ["like", f"%{search}%"]
 
     rows = frappe.get_all(
-        DOCTYPE, fields=FIELDS + ["name", "creation", "modified"],
-        filters=filters, order_by="creation desc, name desc",
-        limit_start=(page - 1) * size, limit_page_length=size,
+        DOCTYPE,
+        fields=FIELDS + ["name", "creation", "modified"],
+        filters=filters,
+        order_by="creation desc, name desc",
+        limit_start=(page - 1) * size,
+        limit_page_length=size,
     )
     total = frappe.db.count(DOCTYPE, filters=filters)
-    return reply({"items": [serialize(row) for row in rows], "total": total,
-                  "page": page, "page_size": size})
+    return reply({
+        "items": [serialize(row) for row in rows],
+        "total": total,
+        "page": page,
+        "page_size": size,
+    })
+
+
+def get_task(task_id):
+    if not task_id or not re.fullmatch("[a-zA-Z0-9]+", task_id):
+        raise ValueError("A valid task ID is required")
+    return frappe.get_doc(DOCTYPE, task_id)
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST", "PUT", "DELETE"])
@@ -114,38 +130,31 @@ def tasks():
     if method != "GET" and not authorized():
         return error("Missing or invalid API key", 401)
 
-    if method == "GET" and task_id is None:
-        return list_tasks(request.args)
-
-    if method == "POST":
-        if task_id is not None:
-            return error("The server assigns the task ID", 422)
-        task = frappe.new_doc(DOCTYPE)
-    else:
-        if not task_id or not re.fullmatch("[a-zA-Z0-9]+", task_id):
-            return error("A valid task ID is required", 422)
-        try:
-            task = frappe.get_doc(DOCTYPE, task_id)
-        except frappe.DoesNotExistError:
-            return error("Task not found", 404)
-
-    if method == "GET":
-        return reply(serialize(task))
-
     try:
-        if method == "DELETE":
-            frappe.delete_doc(DOCTYPE, task_id, ignore_permissions=True)
-            return Response(status=204)
+        if method == "GET":
+            if task_id is None:
+                return list_tasks(request.args)
+            return reply(serialize(get_task(task_id)))
 
-        data = validate(request.get_json(silent=True))
-        task.update(data)
         if method == "POST":
+            if task_id is not None:
+                return error("The server assigns the task ID", 422)
+            data = validate(request.get_json(silent=True))
+            task = frappe.new_doc(DOCTYPE)
+            task.update(data)
             task.insert(ignore_permissions=True)
             return reply(serialize(task), 201)
 
+        task = get_task(task_id)
+        if method == "DELETE":
+            frappe.delete_doc(DOCTYPE, task.name, ignore_permissions=True)
+            return Response(status=204)
+
+        task.update(validate(request.get_json(silent=True)))
         task.save(ignore_permissions=True)
         return reply(serialize(task))
+    except frappe.DoesNotExistError:
+        return error("Task not found", 404)
     except (ValueError, frappe.ValidationError) as exc:
         frappe.db.rollback()
         return error(str(exc), 422)
-

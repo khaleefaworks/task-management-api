@@ -9,10 +9,10 @@ from urllib.request import Request, urlopen
 URL = os.getenv("TASK_SITE", "http://localhost:8000") + "/api/method/task_manager.api.tasks"
 
 
-def request(method, data=None, key=True, **params):
+def request(method, data=None, key=None, **params):
     headers = {"Content-Type": "application/json"}
-    if key and method != "GET":
-        headers["X-API-Key"] = os.environ["TASK_API_KEY"]
+    if method != "GET" and key != "":
+        headers["X-API-Key"] = key or os.environ["TASK_API_KEY"]
     body = json.dumps(data).encode() if data is not None else None
     url = URL + "?" + urlencode(params)
     try:
@@ -28,8 +28,8 @@ class TestTasks(unittest.TestCase):
     def setUp(self):
         self.title = "Review " + uuid.uuid4().hex
 
-    def create(self, priority="High"):
-        data = {"title": self.title, "priority": priority, "due_date": "2028-02-29"}
+    def create(self, priority="High", status="To Do"):
+        data = {"title": self.title, "priority": priority, "status": status, "due_date": "2028-02-29"}
         status, task = request("POST", data)
         self.assertEqual(status, 201, task)
         self.addCleanup(request, "DELETE", id=task["id"])
@@ -61,11 +61,24 @@ class TestTasks(unittest.TestCase):
         self.assertEqual(len(page["items"]), 1)
         self.assertEqual(page["items"][0]["id"], high["id"])
 
+    def test_status_filter(self):
+        self.create()
+        done = self.create(status="Done")
+        status, page = request("GET", search=self.title, status="Done")
+        self.assertEqual(status, 200, page)
+        self.assertEqual([item["id"] for item in page["items"]], [done["id"]])
+
     def test_unauthorized(self):
         for method in ["POST", "PUT", "DELETE"]:
-            status, result = request(method, {"title": self.title}, key=False)
+            status, result = request(method, {"title": self.title}, key="")
             self.assertEqual(status, 401, result)
             self.assertIn("message", result["error"])
+
+    def test_wrong_key(self):
+        task = self.create()
+        status, result = request("DELETE", id=task["id"], key=uuid.uuid4().hex)
+        self.assertEqual(status, 401, result)
+        self.assertEqual(request("GET", id=task["id"]), (200, task))
 
     def test_invalid_filters(self):
         for params in [{"page": 0}, {"page_size": 101}, {"status": "Pending"}, {"priority": "Urgent"}]:

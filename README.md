@@ -1,15 +1,14 @@
 # Task Management API
 
-A standalone Frappe v16 app. The Managed Task DocType stores tasks in the site database and uses Frappe's IDs and timestamps. Its name avoids a conflict with ERPNext's Task DocType.
+Frappe v16 stores tasks, IDs and timestamps in the site database. The DocType is called `Managed Task` to avoid a clash with ERPNext's `Task`.
 
-## Setup
+## Install
 
-From a Frappe v16 Bench, run these commands with a development site named `tasks.localhost`. If needed, create it first with `bench new-site tasks.localhost`.
+Run from a v16 Bench. Skip the first command if the site already exists.
 
 ```bash
-git clone https://github.com/khaleefaworks/task-management-api.git apps/task_manager
-bench pip install -e apps/task_manager
-grep -qxF task_manager sites/apps.txt || printf '\ntask_manager\n' >> sites/apps.txt
+bench new-site tasks.localhost
+bench get-app task_manager https://github.com/khaleefaworks/task-management-api.git
 bench --site tasks.localhost install-app task_manager
 bench use tasks.localhost
 read -rs -p "API key: " TASK_API_KEY
@@ -17,29 +16,31 @@ export TASK_API_KEY
 bench start
 ```
 
-Enter a private, randomly generated key at the prompt. Reads are public, including assignee emails. Writes require the shared key in `X-API-Key` and fail if the server has no key configured.
+Use a private, randomly generated key. POST, PUT and DELETE require it in `X-API-Key`. Without a configured key, the server rejects all writes. GET is public and includes assignee emails.
 
-## Requests
+## Create and find a task
 
-Open a second shell in the Bench folder and enter the same key.
+In a second terminal, enter the same key from the Bench directory.
 
 ```bash
 read -rs -p "API key: " TASK_API_KEY
 export TASK_API_KEY
 export TASK_SITE=http://tasks.localhost:8000
 url="$TASK_SITE/api/method/task_manager.api.tasks"
+
 curl -H "X-API-Key: $TASK_API_KEY" -H "Content-Type: application/json" \
   -d '{"title":"Review notes","priority":"High"}' "$url"
+
 curl "$url?priority=High&status=To%20Do&search=notes&page=1&page_size=10"
 ```
 
-Use the returned ID in `?id=...` to read (GET), replace (PUT) or delete (DELETE) a task. PUT resets omitted fields to their defaults.
+Only `title` is required. Status defaults to `To Do` and also accepts `In Progress` or `Done`. Priority defaults to `Medium` and also accepts `Low` or `High`. Optional fields are `description`, `assignee_email` and `due_date` (YYYY-MM-DD).
 
-Only `title` is required. Status defaults to To Do and can also be In Progress or Done. Priority defaults to Medium and can also be Low or High. Optional fields are `description`, `assignee_email` and `due_date` (YYYY-MM-DD).
+Append `?id=<id>` to the URL to read (GET), replace (PUT) or delete (DELETE) a task. PUT resets omitted fields to their defaults.
 
 ## Tests
 
-Run this in the second shell with the server running. The tests create and delete their own tasks.
+With the server running, use the second terminal. Tests create and clean up their own tasks.
 
 ```bash
 env/bin/python apps/task_manager/test_tasks.py -v
