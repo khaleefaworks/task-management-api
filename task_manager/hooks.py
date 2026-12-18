@@ -1,0 +1,6 @@
+app_name = "task_manager"
+app_title = "Task Manager"
+app_publisher = "Abdul Rab"
+app_description = "Task Management API"
+app_email = "khaleefaworks@users.noreply.github.com"
+app_license = "All rights reserved"

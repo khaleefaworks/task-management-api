@@ -1,46 +1,46 @@
 # Task Management API
 
-A FastAPI app for creating, updating, searching and deleting tasks. SQLite stores tasks locally without a separate database server.
+A standalone Frappe v16 app. The Managed Task DocType stores tasks in the site database and uses Frappe's IDs and timestamps. Its name avoids a conflict with ERPNext's Task DocType.
 
-## Run locally
+## Setup
 
-From the project folder, run these commands in PowerShell with Python 3.13 installed.
+From a Frappe v16 Bench, run these commands with a development site named `tasks.localhost`. If needed, create it first with `bench new-site tasks.localhost`.
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-if (!(Test-Path .env)) { Copy-Item .env.example .env }
+```bash
+git clone https://github.com/khaleefaworks/task-management-api.git apps/task_manager
+bench pip install -e apps/task_manager
+grep -qxF task_manager sites/apps.txt || printf '\ntask_manager\n' >> sites/apps.txt
+bench --site tasks.localhost install-app task_manager
+bench use tasks.localhost
+read -rs -p "API key: " TASK_API_KEY
+export TASK_API_KEY
+bench start
 ```
 
-Set `API_KEY` in `.env` to a private, randomly generated value, then start the server.
+Enter a private, randomly generated key at the prompt. Reads are public, including assignee emails. Writes require the shared key in `X-API-Key` and fail if the server has no key configured.
 
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn main:create_app --factory --reload
+## Requests
+
+Open a second shell in the Bench folder and enter the same key.
+
+```bash
+read -rs -p "API key: " TASK_API_KEY
+export TASK_API_KEY
+export TASK_SITE=http://tasks.localhost:8000
+url="$TASK_SITE/api/method/task_manager.api.tasks"
+curl -H "X-API-Key: $TASK_API_KEY" -H "Content-Type: application/json" \
+  -d '{"title":"Review notes","priority":"High"}' "$url"
+curl "$url?priority=High&status=To%20Do&search=notes&page=1&page_size=10"
 ```
 
-## Try the API
+Use the returned ID in `?id=...` to read (GET), replace (PUT) or delete (DELETE) a task. PUT resets omitted fields to their defaults.
 
-Open [Swagger UI](http://127.0.0.1:8000/docs) and select **Authorize** to enter your key. Reads are public. Creating, updating and deleting tasks require the `X-API-Key` header.
+Only `title` is required. Status defaults to To Do and can also be In Progress or Done. Priority defaults to Medium and can also be Low or High. Optional fields are `description`, `assignee_email` and `due_date` (YYYY-MM-DD).
 
-Create a task with `POST /tasks`. Only `title` is required. Status defaults to `To Do` and priority to `Medium`.
+## Tests
 
-```json
-{
-  "title": "Review release notes",
-  "priority": "High"
-}
-```
+Run this in the second shell with the server running. The tests create and delete their own tasks.
 
-Find matching tasks with filters and pagination.
-
-```http
-GET /tasks?status=To%20Do&priority=High&search=release&page=1&page_size=10
-```
-
-Use the returned ID with `GET /tasks/{id}`, `PUT /tasks/{id}` or `DELETE /tasks/{id}`. PUT replaces the full task, so omitted fields reset to their defaults.
-
-## Run tests
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q
+```bash
+env/bin/python apps/task_manager/test_tasks.py -v
 ```
